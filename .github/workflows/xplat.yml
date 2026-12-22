@@ -15,11 +15,11 @@ jobs:
     timeout-minutes: 85
     env:
       BASE: a3f55fe37f73b4f4357f103e88fd398410198454
-      CANDIDATE: 50a8789b5353835347bd8440a9c75d721dd363ad
+      CANDIDATE: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Check revisions and identify GPU
         id: gpu

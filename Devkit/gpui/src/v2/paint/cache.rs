@@ -439,7 +439,7 @@ impl Cache {
         content: GpuTexture,
         mask: Option<GpuTexture>,
     ) {
-        self.transient.push(Layer {
+        self.children.push(Layer {
             content,
             mask,
             size,
