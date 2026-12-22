@@ -165,6 +165,13 @@ impl Painter<'_, '_> {
     /// buffer of the frame that samples it.
     /// The children are clipped to the area inset by the gutter.
     fn raster(&mut self, range: Range<usize>, area: Rect, m: Transform) -> Result<GpuTexture> {
+        let keep = self.cache.children.len();
+        let texture = self.raster_children(range, area, m);
+        self.cache.recycle_children(keep);
+        texture
+    }
+
+    fn raster_children(&mut self, range: Range<usize>, area: Rect, m: Transform) -> Result<GpuTexture> {
         let (w, h) = extent(area);
         let size = dimensions(w, h)?;
         let g = GUTTER as f32;
@@ -264,7 +271,13 @@ impl Painter<'_, '_> {
             Some(_) => None,
             None if self.immediate > 0 || self.cache.layer_stable(&key) => None,
             // Children that change every frame share a scratch page.
-            None => self.cache.slot(self.renderer, self.level, wide, sh)?,
+            None => {
+                let slot = self.cache.slot(self.renderer, self.level, wide, sh)?;
+                if slot.is_none() {
+                    self.cache.reclaim_layer(padded, masked);
+                }
+                slot
+            }
         };
         let damage_start = self.cache.gradient_damage().len();
         let (content, mask) = if let Some(layer) = cached {
@@ -307,9 +320,8 @@ impl Painter<'_, '_> {
             } else {
                 None
             };
-            if self.immediate > 0 {
-                self.cache
-                    .store_transient_layer(padded, content.clone(), mask.clone());
+            if self.immediate > 0 && !self.cache.keep_child(&key, padded, masked) {
+                self.cache.store_child(padded, content.clone(), mask.clone());
             } else {
                 self.cache.store_layer(
                     key,
