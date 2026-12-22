@@ -522,6 +522,61 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertNil(held)
     }
 
+    func testPreparedImagesReleaseGoneSourcesAndPreserveVisibleOnes() throws {
+        let resources = GPUIMirrorResources()
+        let live = try image(4, 4)
+        weak var gone: CGImage?
+        try autoreleasepool {
+            let transient = try image(4, 4)
+            gone = transient
+            resources.prepare(transient)
+            resources.prepare(live)
+        }
+        XCTAssertEqual(resources.imageCount, 2)
+        for _ in 0 ..< GPUIMirrorResources.gatheredFrames {
+            resources.beginFrame()
+            resources.register(in: sink)
+            resources.release(in: sink)
+        }
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while gone != nil, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        XCTAssertNil(gone)
+        for _ in 0 ..< GPUIMirrorResources.gatheredFrames {
+            resources.beginFrame()
+            resources.register(in: sink)
+            resources.release(in: sink)
+        }
+        XCTAssertEqual(resources.imageCount, 1)
+        XCTAssertTrue(sink.uploads.isEmpty)
+        XCTAssertTrue(sink.released.isEmpty)
+        let first = try XCTUnwrap(resources.picture(live, in: root))
+        resources.register(in: sink)
+        XCTAssertEqual(sink.uploads.map(\.resource), [first.resource])
+        XCTAssertEqual(Array(try XCTUnwrap(sink.uploads.first).bgra.prefix(4)), [0, 0, 255, 255])
+        XCTAssertEqual(resources.picture(live, in: root)?.resource, first.resource)
+        resources.register(in: sink)
+        XCTAssertEqual(sink.uploads.count, 1)
+    }
+
+    func testPreparedImagePromotedBeforeConversionKeepsItsSource() throws {
+        let resources = GPUIMirrorResources()
+        weak var held: CGImage?
+        try autoreleasepool {
+            let picture = try image(4, 4)
+            held = picture
+            resources.prepare(picture)
+            let shown = try XCTUnwrap(resources.picture(picture, in: root))
+            resources.beginFrame()
+            resources.register(in: sink)
+            XCTAssertEqual(sink.uploads.map(\.resource), [shown.resource])
+        }
+        XCTAssertNotNil(held)
+        resources.reset()
+        XCTAssertNil(held)
+    }
+
     func testSpareTexturesStayWithinTheirBudgetAndDropTheOldestFirst() throws {
         let side = 512, count = 12
         let pictures = try (0 ..< count).map { _ in try image(side, side) }

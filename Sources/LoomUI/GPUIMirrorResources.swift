@@ -77,7 +77,8 @@ final class GPUIMirrorResources {
     private final class Conversion {
         let entry: Entry
         let resource: GPUIResource
-        let image: CGImage
+        let pixels: Int
+        private var source: CGImage?
         private var upload: GPUIImageUpload?
         private let lock = NSLock()
         private var isClaimed = false
@@ -86,7 +87,8 @@ final class GPUIMirrorResources {
         init(entry: Entry, image: CGImage) {
             self.entry = entry
             resource = entry.resource
-            self.image = image
+            pixels = image.width * image.height
+            source = image
         }
 
         private func claim() -> Bool {
@@ -98,8 +100,9 @@ final class GPUIMirrorResources {
         }
 
         func run() {
-            guard claim() else { return }
+            guard claim(), let image = source else { return }
             upload = GPUIMirrorResources.convert(image, resource: resource)
+            source = nil
             batch?.finished(self)
         }
 
@@ -119,7 +122,7 @@ final class GPUIMirrorResources {
 
         func add(_ job: Conversion) {
             jobs.append(job)
-            weight += job.image.width * job.image.height + GPUIMirrorResources.imagePixels
+            weight += job.pixels + GPUIMirrorResources.imagePixels
         }
 
         func start(on queue: DispatchQueue) {
@@ -369,7 +372,7 @@ final class GPUIMirrorResources {
             entry.lastFrame = frame
             return entry
         }
-        if let conversion = prepared.removeValue(forKey: key) {
+        if let conversion = preparation(for: image, key: key, taking: true) {
             let entry = conversion.entry
             entry.lastFrame = frame
             images[key] = entry
@@ -385,9 +388,22 @@ final class GPUIMirrorResources {
         return entry
     }
 
+    private func preparation(for image: CGImage, key: Key, taking: Bool) -> Conversion? {
+        guard let job = prepared[key] else { return nil }
+        let entry = job.entry
+        if taking ? entry.wake(for: image) : (entry.named || entry.image === image) {
+            if taking { prepared[key] = nil }
+            return job
+        }
+        prepared[key] = nil
+        remove(entry)
+        return nil
+    }
+
     func prepare(_ image: CGImage) {
         let key = Key.of(image)
-        guard image.width * image.height <= asynchronousPixels, known(key, image) == nil, prepared[key] == nil, let entry = makeEntry(image, as: key) else { return }
+        guard image.width * image.height <= asynchronousPixels, known(key, image) == nil,
+              preparation(for: image, key: key, taking: false) == nil, let entry = makeEntry(image, as: key) else { return }
         let conversion = Conversion(entry: entry, image: image)
         prepared[key] = conversion
         ahead.add(conversion)
@@ -621,8 +637,10 @@ final class GPUIMirrorResources {
             remove(entry)
             sink.release(path: entry.resource)
         }
-        if frame % (Self.preparedFrames / 4) == 0 {
-            for (key, conversion) in prepared where frame - conversion.entry.lastFrame >= Self.preparedFrames {
+        if frame % Self.gatheredFrames == 0 {
+            for (key, conversion) in prepared {
+                let entry = conversion.entry
+                if frame - entry.lastFrame < Self.preparedFrames, entry.named || entry.restsAlive() { continue }
                 prepared[key] = nil
                 remove(conversion.entry)
             }
