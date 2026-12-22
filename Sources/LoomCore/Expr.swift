@@ -644,7 +644,7 @@ public enum VM {
             return n * Swift.max(1, Int.bitWidth - (n << 4).leadingZeroBitCount)
         default:
             var total = 0
-            for a in args { total += size(a) }
+            for i in 0..<args.length { total += size(args[i]) }
             return total
         }
     }
@@ -1452,8 +1452,8 @@ public enum VM {
     }
 
     static func call(_ fn: Builtin, _ args: ValueBuffer, _ env: LoomEnvironment?) -> Value {
-        let a0 = args.first ?? .null
-        let a1 = args.count > 1 ? args[1] : .null
+        let a0 = args.at(0) ?? .null
+        let a1 = args.at(1) ?? .null
         switch fn {
         case .count:
             switch a0 {

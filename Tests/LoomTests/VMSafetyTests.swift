@@ -6,6 +6,22 @@ final class VMSafetyTests: XCTestCase {
         VM.eval(Expr(code: code), slots: [.int(5)], locals: locals, env: nil, program: program)
     }
 
+    func testBuiltinArgumentsUseOnlyTheirStackWindow() {
+        let numbers: ContiguousArray<Value> = [17, 3]
+        XCTAssertEqual(VM.call(.fixed, ValueBuffer(numbers, count: 1), nil), .string("17"))
+        XCTAssertEqual(VM.call(.fixed, ValueBuffer(numbers, from: 1), nil), .string("3"))
+        XCTAssertEqual(VM.call(.fixed, ValueBuffer(numbers), nil), .string("17.000"))
+        XCTAssertEqual(VM.call(.isEmpty, ValueBuffer(numbers, from: 2), nil), .bool(true))
+
+        let word = Value.string(String(repeating: "a", count: 32))
+        let words: ContiguousArray<Value> = [.string(String(repeating: "z", count: 96)), word, word]
+        let suffix = ValueBuffer(words, from: 1)
+        XCTAssertEqual(VM.call(.contains, suffix, nil), .bool(true))
+        XCTAssertEqual(VM.cost(.contains, suffix), 2)
+        XCTAssertEqual(VM.cost(.contains, ValueBuffer(words, count: 1)), 3)
+        XCTAssertEqual(VM.cost(.contains, ValueBuffer(words, count: 0)), 0)
+    }
+
     func testUnbalancedStackUnderflowYieldsNull() {
         XCTAssertEqual(run([.binary(.add)]), .null)
         XCTAssertEqual(run([.index, .index, .index]), .null)
