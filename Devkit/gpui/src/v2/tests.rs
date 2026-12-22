@@ -787,6 +787,21 @@ fn oversized_gradients_do_not_refuse_the_frame() {
 }
 
 #[test]
+fn clipped_wide_gradient_keeps_its_original_center_and_scale() {
+    let mut list = List::new();
+    list.push(
+        64,
+        &[
+            F(-10000.), 0, F(20000.), F(100.), 0, 0, 0, 0,
+            0, 0, F(1.), F(1.), 2, 0, RED, F(1.), BLUE,
+        ],
+    );
+    let pixels = headless(64, 64, 1., &list.finish()).unwrap();
+    check(&pixels, 64, 32, 32, [103, 0, 152, 255]);
+    check(&pixels, 64, 8, 0, [127, 0, 128, 255]);
+}
+
+#[test]
 fn nonuniform_scale_preserves_an_elliptical_clip() {
     let mut list = List::new();
     list.push(11, &[F(3.), 0, 0, F(1.), F(3.), F(2.)]);

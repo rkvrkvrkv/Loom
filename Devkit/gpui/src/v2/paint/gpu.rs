@@ -88,6 +88,11 @@ vertex LoomOut loom_gradient_vertex(uint id [[vertex_id]], constant float *u [[b
     o.position = float4(corner.x * 2. - 1., 1. - corner.y * 2., 0., 1.);
     o.uv = corner;
     o.local = corner * float2(u[2], u[3]);
+    if (max(u[2], u[3]) > 16384.) {
+        constant float *visible = u + 14 + 5 * int(u[12]);
+        o.local = float2(visible[0], visible[1]) + corner * float2(visible[2], visible[3]);
+        o.uv = o.local / float2(u[2], u[3]);
+    }
     return o;
 }
 
@@ -210,7 +215,7 @@ static SHADERS: std::sync::LazyLock<&'static str> = std::sync::LazyLock::new(|| 
 });
 
 /// The largest stop count that fits the custom pass uniform limit.
-pub(super) const MAX_GPU_STOPS: usize = (1023 - 14) / 5;
+pub(super) const MAX_GPU_STOPS: usize = (1023 - 14 - 4) / 5;
 
 fn ndc(bounds: Rect, x: f32, y: f32) -> [f32; 2] {
     [
@@ -427,10 +432,22 @@ pub(super) fn gradient(
             a as f32 / 255.,
         ]);
     }
+    let viewport = if bounds.size.width.0.max(bounds.size.height.0) > 16384. {
+        let visible = bounds.intersect(&state.clip);
+        uniforms.extend([
+            visible.left().0 - bounds.left().0,
+            visible.top().0 - bounds.top().0,
+            visible.size.width.0,
+            visible.size.height.0,
+        ]);
+        visible
+    } else {
+        bounds
+    };
     renderer.paint_inputs(
         scene,
         CustomPass {
-            bounds,
+            bounds: viewport,
             content_mask: state.mask(),
             source: *SHADERS,
             vertex: "loom_gradient_vertex",
