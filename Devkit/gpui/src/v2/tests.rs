@@ -1389,6 +1389,67 @@ fn large_groups_keep_spares_for_recurring_sizes() {
 }
 
 #[test]
+fn nested_masks_share_targets_only_after_their_parent_is_encoded() {
+    let mut list = List::new();
+    for (y, left, right) in [(0., RED, GREEN), (64., BLUE, WHITE)] {
+        list.push(66, &[]);
+        list.quad([0., y, 1100., 64.], WHITE);
+        list.push(67, &[]);
+        list.quad([0., y, 1100., 64.], 0x000000ff);
+        for (x, fill, cut) in [(16., left, 128.), (560., right, 256.)] {
+            list.push(66, &[]);
+            list.quad([x, y + 8., cut, 48.], WHITE);
+            list.quad([x + cut + 128., y + 8., 384. - cut, 48.], WHITE);
+            list.push(67, &[]);
+            list.quad([x, y + 8., 512., 48.], fill);
+            list.push(68, &[]);
+        }
+        list.push(68, &[]);
+    }
+    let mut warm = surface(1100, 128);
+    let pixels = warm.read(&list.finish()).unwrap();
+    check(&pixels, 1100, 48, 32, [255, 0, 0, 255]);
+    check(&pixels, 1100, 592, 32, [0, 255, 0, 255]);
+    check(&pixels, 1100, 48, 96, [0, 0, 255, 255]);
+    check(&pixels, 1100, 592, 96, [255; 4]);
+    for y in [32, 96] {
+        check(&pixels, 1100, 208, y, [0, 0, 0, 255]);
+        check(&pixels, 1100, 880, y, [0, 0, 0, 255]);
+    }
+    let parents = 4 * (1100 + 4) * (64 + 4) * 4;
+    let children = 4 * (512 + 4) * (48 + 4) * 4;
+    assert_eq!(warm.cache.rasters, 12);
+    assert_eq!(warm.cache.target_bytes(), (parents, children));
+}
+
+#[test]
+fn changing_large_mask_reuses_only_unchanged_nested_masks() {
+    let mut warm = surface(1100, 64);
+    for (step, rasters) in [6, 6, 2, 4, 4, 2].into_iter().enumerate() {
+        let mut list = List::new();
+        list.push(66, &[]);
+        list.quad([0., 0., 1100., 64.], WHITE);
+        list.push(67, &[]);
+        list.quad([0., 0., 1100., 64.], WHITE);
+        list.quad([step as f32 * 8., 0., 8., 8.], RED);
+        let color = if step < 3 { BLUE } else { RED };
+        for (x, fill) in [(16., color), (560., GREEN)] {
+            list.push(66, &[]);
+            list.quad([x, 8., 512., 48.], WHITE);
+            list.push(67, &[]);
+            list.quad([x, 8., 512., 48.], fill);
+            list.push(68, &[]);
+        }
+        list.push(68, &[]);
+        let frame = list.finish();
+        let before = warm.cache.rasters;
+        let pixels = warm.read(&frame).unwrap();
+        assert_eq!(warm.cache.rasters - before, rasters, "frame {step}");
+        assert!(pixels == surface(1100, 64).read(&frame).unwrap());
+    }
+}
+
+#[test]
 fn idle_nested_mask_spares_are_evicted_after_outer_group_caches() {
     let frame = |step: u32| {
         let mut list = List::new();
