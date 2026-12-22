@@ -119,6 +119,8 @@ pub(in crate::v2) struct Cache {
     scratch_needed: u32,
     // Uncached targets drawn this frame return to the pool when it ends.
     transient: Vec<Layer>,
+    pub(super) children: Vec<Layer>,
+    child_seen: Map<u64, u64>,
     #[cfg(has_effects)]
     gradient_key: Vec<u8>,
     pub(super) uniforms: Vec<f32>,
@@ -174,6 +176,7 @@ impl Cache {
     }
 
     pub(in crate::v2) fn begin(&mut self, reset: bool) {
+        self.children.clear();
         self.retained.clear();
         self.retained_texts.clear();
         if reset {
@@ -184,6 +187,7 @@ impl Cache {
             }
             self.layer_bytes = 0;
             self.layer_seen.clear();
+            self.child_seen.clear();
         }
         for layer in self.layers.values_mut() {
             layer.usage.begin();
@@ -254,6 +258,7 @@ impl Cache {
         self.paths.retain(|_, (_, _, used)| std::mem::take(used));
         let frame = self.frame;
         self.fresh.retain(|_, (_, last)| *last == frame);
+        self.child_seen.retain(|_, last| *last == frame);
         self.layer_seen.retain(|_, (_, last)| *last == frame);
         self.large_sizes
             .retain(|_, (_, last)| frame.saturating_sub(*last) <= POOL_IDLE_FRAMES + 1);
@@ -409,7 +414,26 @@ impl Cache {
         Some(layer)
     }
 
-    pub(super) fn store_transient_layer(
+    pub(super) fn recycle_children(&mut self, keep: usize) {
+        while self.children.len() > keep {
+            let layer = self.children.pop().unwrap();
+            self.give(layer.size, layer.content);
+            if let Some(mask) = layer.mask {
+                self.give(layer.size, mask);
+            }
+        }
+    }
+
+    pub(super) fn keep_child(&mut self, key: &[u8], size: (u32, u32), masked: bool) -> bool {
+        let mut hash = Fast::default();
+        hash.write(key);
+        let last = self.child_seen.entry(hash.finish()).or_insert(self.frame);
+        let repeated = self.frame.saturating_sub(*last) == 1;
+        *last = self.frame;
+        repeated && self.layer_bytes + texture_bytes(size) * (1 + masked as usize) <= LAYER_BUDGET
+    }
+
+    pub(super) fn store_child(
         &mut self,
         size: (u32, u32),
         content: GpuTexture,
