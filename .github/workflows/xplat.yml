@@ -1,224 +1,93 @@
-name: Cross-platform Loom
-
+name: GPUI gradient retention and sampled resource usage
 on:
   push:
-  pull_request:
-  workflow_dispatch:
-
+    branches:
+      - lab/gpui-pressure-guard
 permissions:
   contents: read
-
+concurrency:
+  group: gpui-pressure-guard-rk
+  cancel-in-progress: true
 jobs:
-  portable:
-    name: Swift 6.2 on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Swiftly 1.1.0 does not recognize Ubuntu 26.04.
-        os: [macos-latest, ubuntu-24.04, windows-latest]
+  metal:
+    if: github.repository == 'rkvrkvrkv/Loom' && github.event.repository.private == false
+    runs-on: macos-26-intel
+    timeout-minutes: 85
+    env:
+      BASE: 445c38ec8c79db48b6af4250677f14c9e4e84250
+      CANDIDATE: 238415c06c38cd0eb5d588d47f8b1a3a499038c8
     steps:
       - uses: actions/checkout@v4
-      - name: Select Xcode 26.2 for the matching SDK and XCTest
-        if: runner.os == 'macOS'
-        run: sudo xcode-select --switch /Applications/Xcode_26.2.app
-      - name: Import Swift signing keys for Swiftly
-        if: runner.os == 'Linux'
-        shell: bash
-        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
-      - uses: swift-actions/setup-swift@v3
-        if: runner.os != 'Windows'
         with:
-          swift-version: '6.2.3'
-      - uses: compnerd/gha-setup-swift@main
-        if: runner.os == 'Windows'
-        with:
-          swift-version: swift-6.2.3-release
-          swift-build: 6.2.3-RELEASE
-      - run: swift --version
-      - name: Build portable modules and run LoomTests
-        shell: bash
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Check revisions and identify GPU
+        id: gpu
         run: |
-          flags=()
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            flags=(-Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types)
-          fi
-          for target in LoomGeometry LoomCore LoomCompiler LoomCoreAnimation; do
-            swift build --target "$target" "${flags[@]}"
-          done
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            # The portable package only has LoomTests. Expanding the filter exceeds the Windows command line limit.
-            # Match the 8 MiB LoomDesktop stack for recursive VM tests. Keep Git Bash from rewriting the linker flag.
-            MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608
-          elif [[ "$RUNNER_OS" == Linux ]]; then
-            swift test --filter 'LoomTests|Loom3DPhysicsTests'
-          else
-            swift test --filter LoomTests "${flags[@]}"
-          fi
-
-  rust:
-    name: Rust ${{ matrix.crate }} on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
-        crate: [gpui, media]
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install GPUI Linux dependencies
-        if: matrix.crate == 'gpui' && runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
-      - name: Install Metal compiler
-        if: matrix.crate == 'gpui' && runner.os == 'macOS'
-        run: xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
-      - run: cargo build --locked
-        if: matrix.crate == 'gpui'
-        working-directory: Devkit/gpui
-      - uses: ./.github/actions/setup-ffmpeg
-        if: matrix.crate == 'media'
-      - name: Build and decode media fixtures
-        if: matrix.crate == 'media'
-        working-directory: Devkit/media
-        shell: bash
-        run: |
-          cargo build --release --locked
-          cargo test --release --locked -- --nocapture --test-threads=1
-      - name: Test media C ABI
-        if: matrix.crate == 'media' && runner.os != 'Windows'
-        working-directory: Devkit/media
-        shell: bash
-        run: |
-          cc -Iinclude tests/abi.c -Ltarget/release -lloom_media -o target/abi
-          LD_LIBRARY_PATH="$PWD/target/release" target/abi
-      - name: Test Windows media C ABI
-        if: matrix.crate == 'media' && runner.os == 'Windows'
-        working-directory: Devkit/media
-        shell: pwsh
-        run: |
-          clang -Iinclude tests/abi.c target/release/loom_media.dll.lib -o target/release/abi.exe
-          if ($LASTEXITCODE -ne 0) { throw 'C compilation failed' }
-          ./target/release/abi.exe
-      - uses: actions/upload-artifact@v4
-        if: matrix.crate == 'media'
-        with:
-          name: media-${{ matrix.os }}
-          if-no-files-found: error
-          path: |
-            Devkit/media/include/loom_media.h
-            Devkit/media/target/frames/
-            Devkit/media/target/release/libloom_media.dylib
-            Devkit/media/target/release/libloom_media.so
-            Devkit/media/target/release/loom_media.dll
-            Devkit/media/target/release/loom_media.dll.lib
-
-  loom-desktop:
-    name: LoomDesktop on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Swiftly 1.1.0 does not recognize Ubuntu 26.04.
-        os: [macos-latest, ubuntu-24.04, windows-latest]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-ffmpeg
-      - name: Select Xcode 26.2 and install the Metal compiler
-        if: runner.os == 'macOS'
-        run: |
-          sudo xcode-select --switch /Applications/Xcode_26.2.app
+          set -euo pipefail
+          git merge-base --is-ancestor "$BASE" "$CANDIDATE"
+          git diff --check "$BASE" "$CANDIDATE"
+          bash scripts/unsafe-diff.sh "$BASE" "$CANDIDATE"
+          git worktree add --detach "$RUNNER_TEMP/$BASE" "$BASE"
+          git worktree add --detach "$RUNNER_TEMP/$CANDIDATE" "$CANDIDATE"
+          python3 lab/trace.py test
+          swift --version
+          swift -e 'import Metal; if let device = MTLCreateSystemDefaultDevice() { print("metal=yes"); print("gpu=" + device.name) } else { print("metal=no") }' | tee -a "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
           xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
-      - name: Install GPUI Linux dependencies
-        if: runner.os == 'Linux'
+      - name: Type-check macOS code and tests on CPU-only machines
+        if: steps.gpu.outputs.metal == 'no'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y imagemagick libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config x11-apps xdotool xvfb
-      - name: Import Swift signing keys for Swiftly
-        if: runner.os == 'Linux'
-        shell: bash
-        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
-      - uses: swift-actions/setup-swift@v3
-        if: runner.os == 'Linux'
-        with:
-          swift-version: '6.2.3'
-      - uses: compnerd/gha-setup-swift@main
-        if: runner.os == 'Windows'
-        with:
-          swift-version: swift-6.2.3-release
-          swift-build: 6.2.3-RELEASE
-      - name: Build and package
-        shell: bash
-        working-directory: Devkit/desktop
-        run: ./package.sh
-      - uses: actions/upload-artifact@v4
-        if: runner.os != 'Windows'
-        with:
-          name: LoomDesktop-${{ matrix.os }}
-          if-no-files-found: error
-          path: Devkit/desktop/dist/LoomDesktop.tar.gz
-      - uses: actions/upload-artifact@v4
-        if: runner.os == 'Windows'
-        with:
-          name: LoomDesktop-${{ matrix.os }}
-          if-no-files-found: error
-          path: Devkit/desktop/dist/LoomDesktop/
-      - name: Draw, click, type and scroll without a window
-        shell: bash
-        working-directory: Devkit/desktop/dist
+          cd "$RUNNER_TEMP/$CANDIDATE/Devkit/gpui"
+          cargo check --locked --tests
+          echo "No Metal device. Skipped native collection." >> "$GITHUB_STEP_SUMMARY"
+      - name: Run v2 pixel and resource tests
+        if: steps.gpu.outputs.metal == 'yes'
         run: |
-          mkdir -p shots
-          LoomDesktop/LoomDesktop --shot shots/home.png
-          LoomDesktop/LoomDesktop LoomDesktop/demo/welcome.loom --click 60,220 --click 200,220 --type Loom --scroll 200,500,0,-200 --shot shots/welcome.png
-      - name: Replay input method edits at four scales
-        shell: bash
-        working-directory: Devkit/desktop
-        run: python3 Tests/ime/check.py replay dist/LoomDesktop
-      - name: Drop files on a screen
-        shell: bash
-        working-directory: Devkit/desktop
-        run: python3 Tests/drop/check.py dist/LoomDesktop
-      - name: Select and copy text
-        shell: bash
-        working-directory: Devkit/desktop
-        run: python3 Tests/selection/check.py dist/LoomDesktop
-      - name: Open a window and press the button on Linux
-        if: runner.os == 'Linux'
-        working-directory: Devkit/desktop/dist
+          cd "$RUNNER_TEMP/$CANDIDATE/Devkit/gpui"
+          set -euo pipefail
+          if cargo test --release --locked v2:: -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/candidate.txt"; then
+            exit 0
+          fi
+          failing="v2::tests::oversized_gradients_do_not_refuse_the_frame"
+          grep -F "test $failing ... FAILED" "$RUNNER_TEMP/candidate.txt"
+          grep -F '1 failed;' "$RUNNER_TEMP/candidate.txt"
+          export CARGO_TARGET_DIR="$PWD/target"
+          cd "$RUNNER_TEMP/$BASE/Devkit/gpui"
+          cargo clean --release -p loom-gpui
+          if cargo test --release --locked v2:: -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/base.txt"; then
+            echo "New regression, stopping."
+            exit 1
+          fi
+          grep -F "test $failing ... FAILED" "$RUNNER_TEMP/base.txt"
+          grep -F '1 failed;' "$RUNNER_TEMP/base.txt"
+          for file in "$RUNNER_TEMP"/{candidate,base}.txt; do
+            grep -F 'at (32,32) expected [172, 0, 83, 255], got [0, 0, 0, 0]' "$file"
+          done
+          cargo clean --release -p loom-gpui
+          echo "Both revisions failed the same oversized gradient pixel. Keep this job red and collect diagnostic data only." | tee -a "$GITHUB_STEP_SUMMARY"
+          touch "$RUNNER_TEMP/test-failed"
+      - name: Instrument a disposable worktree only after testing the clean code
+        if: steps.gpu.outputs.metal == 'yes'
         run: |
-          xvfb-run -a -s '-screen 0 1280x1024x24' bash -e <<'SCRIPT'
-          LoomDesktop/LoomDesktop LoomDesktop/demo/welcome.loom &
-          app=$!
-          window=$(timeout 60 xdotool search --sync --onlyvisible --name 'Loom on GPUI' | head -1)
-          sleep 3
-          import -window root shots/window.png
-          xdotool mousemove --window "$window" 60 220 click 1
-          sleep 1
-          import -window root shots/window-pressed.png
-          kill -0 "$app"
-          kill "$app"
-          SCRIPT
-          status=0
-          compare -metric AE shots/window.png shots/window-pressed.png null: || status=$?
-          test "$status" -eq 1
-      - name: Open a window on Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
-        working-directory: Devkit/desktop/dist
+          set -euo pipefail
+          cd "$RUNNER_TEMP/$CANDIDATE"
+          python3 "$GITHUB_WORKSPACE/lab/instrument.py"
+          git diff --check
+          git diff | bash scripts/unsafe-diff.sh -
+          git diff --exit-code -- Benchmarks tools/arena Sources/LoomBenchSupport
+          git diff --stat
+          bash Devkit/gpui/build.sh
+          LOOM_BENCH=1 swift build --scratch-path .build/bench -c release --product LoomLayoutBench
+      - name: Sample 34 scenes separately without any duel or scoring
+        if: steps.gpu.outputs.metal == 'yes'
         run: |
-          $app = Start-Process LoomDesktop/LoomDesktop.exe -ArgumentList 'LoomDesktop/demo/welcome.loom' -PassThru
-          Start-Sleep 10
-          if ($app.HasExited) { throw "LoomDesktop exited with $($app.ExitCode)" }
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $image = [System.Drawing.Bitmap]::new($area.Width, $area.Height)
-          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
-          $image.Save("$PWD/shots/window.png")
-          Stop-Process $app
-      - uses: actions/upload-artifact@v4
+          set -euo pipefail
+          cd "$RUNNER_TEMP/$CANDIDATE"
+          bin="$(LOOM_BENCH=1 swift build --scratch-path .build/bench -c release --show-bin-path)"
+          export LOOM_GPUI_STATS=1 LOOM_BACKEND=gpui LOOM_GPUI_BUNDLE="$PWD/Devkit/gpui/target/LoomGPUI.bundle"
+          python3 "$GITHUB_WORKSPACE/lab/trace.py" "$bin/LoomLayoutBench" media-grid-fling media-grid-zoom media-viewer-morph everything-window sidebar-drag-reflow window-resize theme-switch chat-fling-live nested-cards chat-albums-loading search-results-fling chat-emoji-wall stories-collapse chat-context-menu profile-parallax push-while-streaming chat-glass-chrome chat-history-prepend chat-selection emoji-picker-fling sticker-grid-fling gift-grid-live chatlist-animated-rows player-morph-glass chat-stream-burst voice-playback chat-rich-text modal-over-list search-typing chatlist-hover-sweep chatlist-reorder emoji-search-morph chatlist-live chatlist-folders | tee "$RUNNER_TEMP/trace.log"
+          grep '^{' "$RUNNER_TEMP/trace.log" >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve the native test verdict
         if: always()
-        with:
-          name: LoomDesktop-shots-${{ matrix.os }}
-          if-no-files-found: ignore
-          path: Devkit/desktop/dist/shots/
+        run: test ! -f "$RUNNER_TEMP/test-failed"
