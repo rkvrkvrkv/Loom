@@ -3,6 +3,53 @@ import XCTest
 @testable import LoomCore
 
 final class RowLocalsTests: XCTestCase {
+    func testRowPatchOnlyReevaluatesTheFieldsAFunctionReads() throws {
+        let doc = try LoomCompiler.compile("""
+        state items = []
+        func label(r) = str(r.a + 1) + "/" + str(floor(r.a / 2)) + "/" + str(r.a * 3)
+        VStack { for r in items key r.id { Text(label(r)) } }
+        """)
+        let runtime = LoomRuntime(document: doc, trust: .app)
+        runtime.set("items", .list([.record(["id": .int(1), "a": .int(4), "b": .int(0)])]))
+        _ = runtime.flush()
+        XCTAssertEqual(texts(runtime.root), ["5/2/12"])
+        let before = runtime.stats.rowUpdates
+        XCTAssertTrue(runtime.applyListOps("items", [.patch(key: .int(1), fields: ["b": .int(1)], at: 0)]))
+        _ = runtime.flush()
+        XCTAssertEqual(runtime.stats.rowUpdates, before)
+        XCTAssertTrue(runtime.applyListOps("items", [.patch(key: .int(1), fields: ["a": .int(6)], at: 0)]))
+        _ = runtime.flush()
+        XCTAssertEqual(texts(runtime.root), ["7/3/18"])
+        XCTAssertEqual(runtime.stats.rowUpdates, before + 1)
+    }
+
+    func testRowPatchesMatchFreshRowsWithCapturesAndWholeRecords() throws {
+        let doc = try LoomCompiler.compile("""
+        state items = []
+        func summary(r) = sum(map([1, 2, 3], k => k * r.b + max(0, k - 1)))
+        func pick(r) = r.flag ? str(r.a) + "-" + str(r.a * 2) : str(r.b) + "-" + str(r.b * 2)
+        VStack {
+            for r in items key r.id {
+                Text(str(summary(r)))
+                Text(pick(r))
+                Text(str(count(keys(r))))
+            }
+        }
+        """)
+        let runtime = LoomRuntime(document: doc, trust: .app)
+        runtime.set("items", .list([.record(["id": .int(1), "a": .int(2), "b": .int(4), "flag": .bool(true)])]))
+        _ = runtime.flush()
+        let changes: [[String: Value]] = [["b": .int(5)], ["new": .int(7)], ["flag": .bool(false)], ["b": .int(9), "a": .int(3)]]
+        for fields in changes {
+            XCTAssertTrue(runtime.applyListOps("items", [.patch(key: .int(1), fields: fields, at: 0)]))
+            _ = runtime.flush()
+            let rows = try XCTUnwrap(runtime.value(of: "items"))
+            let fresh = LoomRuntime(document: doc, initialState: ["items": rows], trust: .app)
+            _ = fresh.flush()
+            XCTAssertEqual(texts(runtime.root), texts(fresh.root))
+        }
+    }
+
     func testEagerInsertionWithSharedStateOnlyRefreshesExistingRows() throws {
         let document = try LoomCompiler.compile("""
         state items = []

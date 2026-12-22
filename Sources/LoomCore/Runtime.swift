@@ -3361,7 +3361,12 @@ public final class LoomRuntime {
     private func localAffected(_ ex: Expr, _ x: Int32) -> Bool {
         guard ex.usesLocals else { return false }
         if localPatchLocal < 0 { return true }
-        if localPatchRecords.isEmpty { return localPatchMatches(ex) }
+        if localPatchRecords.isEmpty {
+            if case .none = ex.fast, trust == .app, profiler == nil, localPatchLocal < Self.bindLocalsPatch {
+                return recordPatchMatches(x)
+            }
+            return localPatchMatches(ex)
+        }
         return recordPatchMatches(x)
     }
 
