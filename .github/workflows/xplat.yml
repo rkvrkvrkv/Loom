@@ -1,17 +1,21 @@
 name: GPUI clipped animation prefetch
 on:
   push:
-    branches: [lab/gpui-clipped-frames]
+    branches:
+      - lab/gpui-clipped-frames
 permissions:
   contents: read
+concurrency:
+  group: gpui-clipped-frames-rk
+  cancel-in-progress: false
 jobs:
-  mac:
+  metal:
     if: github.repository == 'rkvrkvrkv/Loom' && github.event.repository.private == false
     runs-on: macos-26-intel
     timeout-minutes: 175
     env:
-      BASE: b3599ff82d63864ffda6d71a2a15f9f9c14160ac
-      CANDIDATE: 3ce76489c6701b419a794f5f0dd1a177b30de63c
+      BASE: 6cb5cc95850be2b43d1646511fb6b51750a60a97
+      CANDIDATE: e89259f8c8b7532aae9bc6a47ecbf65179a4dea0
     steps:
       - uses: actions/checkout@v4
         with:
