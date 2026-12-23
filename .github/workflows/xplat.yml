@@ -15,14 +15,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Verify clean worktrees, API and Metal device
         id: gpu
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
-          test "$(git rev-parse HEAD^^)" = "$BASE"
+          git merge-base --is-ancestor "$CANDIDATE" HEAD
+          git diff --exit-code "$CANDIDATE" HEAD -- Sources Tests Benchmarks Devkit tools
+          test "$(git rev-parse "$CANDIDATE^")" = "$BASE"
           git diff --stat "$BASE" "$CANDIDATE"
           git diff --check "$BASE" "$CANDIDATE"
           git diff --exit-code "$BASE" "$CANDIDATE" -- Devkit Benchmarks tools/arena
