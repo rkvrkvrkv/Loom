@@ -508,6 +508,69 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(sink.images.map(\.resource), [first.resource])
     }
 
+    func testClippedAnimationPreparesOnceAndShowsTheCurrentFrame() throws {
+        let layer = box(220, 0, 40, 40)
+        let frames = try (0 ..< 12).map { try image(8 + $0, 8) }
+        for frame in frames {
+            layer.contents = frame
+            record()
+            XCTAssertEqual(mirror.resources.imageCount, 1)
+            XCTAssertTrue(sink.uploads.isEmpty)
+        }
+        layer.frame = rect(0, 0, 40, 40)
+        record()
+        XCTAssertEqual(sink.uploads.map(\.width), [19])
+        XCTAssertEqual(sink.images.map(\.resource), sink.uploads.map(\.resource))
+    }
+
+    func testAClippedAnimationDoesNotBlockAnotherLayerPreparingTheSameImage() throws {
+        let moving = box(220, 0, 40, 40)
+        moving.contents = try image(8, 8)
+        record()
+        let shared = try image(16, 8)
+        moving.contents = shared
+        let other = box(280, 0, 40, 40)
+        other.contents = shared
+        record()
+        XCTAssertEqual(mirror.resources.imageCount, 2)
+        moving.frame = rect(0, 0, 40, 40)
+        other.frame = rect(60, 0, 40, 40)
+        record()
+        XCTAssertEqual(sink.uploads.map(\.width), [16])
+        let resource = try XCTUnwrap(sink.uploads.first?.resource)
+        XCTAssertEqual(sink.images.map(\.resource), [resource, resource])
+    }
+
+    func testClippedImagePreparationResumesAfterAQuietInterval() throws {
+        let layer = box(220, 0, 40, 40)
+        layer.contents = try image(8, 8)
+        record()
+        layer.contents = nil
+        for _ in 0 ..< GPUIMirrorResources.gatheredFrames { record() }
+        layer.contents = try image(16, 8)
+        record()
+        XCTAssertEqual(mirror.resources.imageCount, 2)
+        mirror.reset()
+        XCTAssertEqual(mirror.resources.imageCount, 0)
+    }
+
+    func testClippedFramesCanReturnInAnyOrderAfterReset() throws {
+        let frames = try (0 ..< 8).map { try image(128 + $0, 128) }
+        let layer = box(220, 0, 40, 40)
+        for index in [0, 1, 2, 3, 4, 3, 2, 1, 5, 0, 7, 2, 6] {
+            layer.frame = rect(220, 0, 40, 40)
+            layer.contents = frames[(index + 1) % frames.count]
+            record()
+            layer.contents = frames[index]
+            record()
+            layer.frame = rect(0, 0, 40, 40)
+            record()
+            XCTAssertEqual(sink.uploads.map(\.width), [128 + index])
+            XCTAssertEqual(sink.images.map(\.resource), sink.uploads.map(\.resource))
+            mirror.reset()
+        }
+    }
+
     func testResetReleasesAnUnusedPreparedImage() throws {
         let resources = GPUIMirrorResources()
         weak var held: CGImage?
