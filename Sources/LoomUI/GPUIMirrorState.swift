@@ -246,6 +246,7 @@ final class GPUILayerState {
     var emitted: Emitted?
     var emittedOpacity: Float = 1
     var pushesTransform = false
+    var lastClippedImageFrame: UInt64 = 0
     var shownImage: GPUIResource?
     var pendingImage: GPUIResource?
 

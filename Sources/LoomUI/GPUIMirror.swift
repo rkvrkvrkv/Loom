@@ -807,6 +807,9 @@ final class GPUIMirror {
     private func prepare(_ state: GPUILayerState) {
         guard let contents = state.contents, !contents.isPrepared, let image = contents.image else { return }
         contents.isPrepared = true
+        let previous = state.lastClippedImageFrame
+        state.lastClippedImageFrame = sequence
+        guard previous == 0 || sequence - previous >= GPUIMirrorResources.gatheredFrames else { return }
         resources.prepare(image)
     }
 
